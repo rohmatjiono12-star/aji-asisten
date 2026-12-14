@@ -3,6 +3,7 @@ package com.melati.assistant;
 import android.app.Activity;
 import android.os.Bundle;
 import android.graphics.Color;
+import android.text.InputType;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
@@ -13,14 +14,23 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.view.ViewGroup;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 public class MainActivity extends Activity {
     private LinearLayout root, toolbar;
     private WebView web;
     private TextView status, report;
-    private EditText nameField;
-    private boolean botStarted = false;
+    private EditText nameField, apiKeyField;
+    private String lastPageText = "";
+    private String lastControls = "";
+    private volatile boolean aiBusy = false;
 
     private final String siteUrl = "https://melati-learninghubs.lovable.app";
 
@@ -42,7 +52,7 @@ public class MainActivity extends Activity {
         toolbar.setPadding(6,4,6,4);
         Button open = makeButton("Buka Situs");
         Button start = makeButton("Jalankan Bot");
-        Button scan = makeButton("Analisis Materi");
+        Button scan = makeButton("Baca Halaman");
         toolbar.addView(open, new LinearLayout.LayoutParams(0,-2,1));
         toolbar.addView(start, new LinearLayout.LayoutParams(0,-2,1));
         toolbar.addView(scan, new LinearLayout.LayoutParams(0,-2,1));
@@ -55,8 +65,20 @@ public class MainActivity extends Activity {
         nameField.setPadding(12,4,12,4);
         root.addView(nameField);
 
+        apiKeyField = new EditText(this);
+        apiKeyField.setSingleLine(true);
+        apiKeyField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        apiKeyField.setHint("Tempel API key Gemini di sini (tidak disimpan)");
+        apiKeyField.setPadding(12,4,12,4);
+        root.addView(apiKeyField);
+
+        Button askAi = makeButton("Analisis Soal dengan AI");
+        askAi.setTextColor(Color.WHITE);
+        askAi.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(16,105,87)));
+        root.addView(askAi, new LinearLayout.LayoutParams(-1,-2));
+
         status = new TextView(this);
-        status.setText("Siap. Tekan Jalankan Bot untuk mengisi identitas dan memulai halaman pelatihan.");
+        status.setText("Siap. Buka pelatihan, lalu baca halaman atau analisis soal.");
         status.setTextColor(Color.rgb(20,80,70));
         status.setPadding(12,8,12,8);
         root.addView(status);
@@ -70,7 +92,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                status.setText("Halaman terbuka. Bot memeriksa konten...");
+                status.setText("Halaman terbuka. Membaca materi dan soal yang terlihat...");
                 view.postDelayed(() -> scanPage(), 1300);
             }
         });
@@ -78,17 +100,18 @@ public class MainActivity extends Activity {
 
         ScrollView outputScroll = new ScrollView(this);
         report = new TextView(this);
-        report.setText("Hasil analisis materi akan tampil di sini.");
+        report.setText("Hasil pembacaan materi dan analisis AI akan tampil di sini.");
         report.setTextSize(13);
         report.setTextColor(Color.DKGRAY);
         report.setPadding(12,10,12,14);
         outputScroll.addView(report);
-        root.addView(outputScroll, new LinearLayout.LayoutParams(-1, dp(145)));
+        root.addView(outputScroll, new LinearLayout.LayoutParams(-1, dp(170)));
 
         setContentView(root);
         open.setOnClickListener(v -> web.loadUrl(siteUrl));
         start.setOnClickListener(v -> runBot());
         scan.setOnClickListener(v -> scanPage());
+        askAi.setOnClickListener(v -> analyzeWithGemini());
         web.loadUrl(siteUrl);
     }
 
@@ -110,11 +133,10 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Isi nama peserta terlebih dahulu", Toast.LENGTH_SHORT).show();
             return;
         }
-        botStarted = true;
-        status.setText("Bot berjalan: mengisi identitas peserta...");
-        String safeName = name.replace("\\", "\\\\").replace("'", "\\'");
+        status.setText("Bot berjalan: mencoba mengisi identitas peserta...");
+        String safeName = JSONObject.quote(name);
         String js = "(function(){"
-          + "const wanted='" + safeName + "';"
+          + "const wanted=" + safeName + ";"
           + "const visible=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
           + "const fields=[...document.querySelectorAll('input')].filter(visible);"
           + "let f=fields.find(x=>/nama|name|jabatan|posisi/i.test((x.placeholder||'')+' '+(x.getAttribute('aria-label')||'')))||fields[0];"
@@ -128,7 +150,7 @@ public class MainActivity extends Activity {
           + "let fs=[...document.querySelectorAll('input')].filter(visible);"
           + "fs.forEach(x=>{let label=((x.placeholder||'')+' '+(x.getAttribute('aria-label')||'')+' '+(x.name||'')).toLowerCase();if(/nama/.test(label)&&!x.value){let s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(x,wanted);x.dispatchEvent(new Event('input',{bubbles:true}));}if(/jabatan|posisi|pekerjaan/.test(label)){let s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;s.call(x,'Staf Audit Pusat');x.dispatchEvent(new Event('input',{bubbles:true}));}});"
           + "let btn=[...document.querySelectorAll('button,[role=button]')].find(e=>visible(e)&&/mulai belajar/i.test(e.innerText||''));"
-          + "if(btn){btn.click();window.MelatiBot.status('Identitas diproses. Menunggu halaman materi terbuka...');}else{window.MelatiBot.status('Nama sudah dicoba diisi. Pilihan nama atau formulir belum terdeteksi; periksa halaman yang tampil.');}"
+          + "if(btn){btn.click();window.MelatiBot.status('Identitas diproses. Periksa halaman pelatihan.');}else{window.MelatiBot.status('Formulir belum dikenali otomatis. Silakan periksa halaman.');}"
           + "},900);"
           + "},900);"
           + "})();";
@@ -141,10 +163,105 @@ public class MainActivity extends Activity {
           + "const vis=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
           + "let main=document.querySelector('main')||document.querySelector('[role=main]')||document.body;"
           + "let txt=(main.innerText||'').replace(/\\n{3,}/g,'\\n\\n').trim();"
-          + "let controls=[...main.querySelectorAll('button,a,[role=button],input[type=radio],input[type=checkbox]')].filter(vis).map(e=>(e.innerText||e.getAttribute('aria-label')||e.value||e.type||'Kontrol').trim()).filter(Boolean);"
-          + "window.MelatiBot.content(txt.slice(0,14000),controls.slice(0,80));"
+          + "let controls=[...main.querySelectorAll('button,a,[role=button],input[type=radio],input[type=checkbox],label')].filter(vis).map(e=>(e.innerText||e.getAttribute('aria-label')||e.value||e.type||'Kontrol').trim()).filter(Boolean);"
+          + "window.MelatiBot.content(txt.slice(0,18000),controls.slice(0,120));"
           + "})();";
         web.evaluateJavascript(js, null);
+    }
+
+    private void analyzeWithGemini() {
+        final String key = apiKeyField.getText().toString().trim();
+        if (key.isEmpty()) {
+            Toast.makeText(this, "Masukkan API key Gemini pada kolom di atas.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (lastPageText.trim().length() < 20) {
+            scanPage();
+            Toast.makeText(this, "Halaman sedang dibaca. Tekan Analisis Soal lagi setelah selesai.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (aiBusy) return;
+        aiBusy = true;
+        status.setText("Gemini sedang menganalisis halaman...");
+        final String page = lastPageText;
+        final String controls = lastControls;
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String prompt = "Anda adalah asisten belajar untuk pelatihan internal audit. "
+                    + "Gunakan hanya materi dan soal yang tampak pada halaman berikut. "
+                    + "Identifikasi pertanyaan yang ada, pilihan jawaban A/B/C/D jika tersedia, "
+                    + "pilih jawaban paling tepat berdasarkan materi, dan jelaskan alasan singkat. "
+                    + "Jika teks soal atau pilihan tidak lengkap, nyatakan bagian yang kurang dan jangan menebak. "
+                    + "Jangan mengarang isi modul. Jangan mengirim atau mengklik jawaban pada situs. "
+                    + "Susun hasil: RINGKASAN MATERI, SOAL TERDETEKSI, USULAN JAWABAN, ALASAN, "
+                    + "dan BAGIAN YANG PERLU DIPERIKSA. Bahasa Indonesia.\n\nTEKS HALAMAN:\n"
+                    + page + "\n\nLABEL KONTROL/PILIHAN YANG TERDETEKSI:\n" + controls;
+                JSONObject part = new JSONObject();
+                part.put("text", prompt);
+                JSONArray parts = new JSONArray();
+                parts.put(part);
+                JSONObject contentObj = new JSONObject();
+                contentObj.put("parts", parts);
+                JSONArray contents = new JSONArray();
+                contents.put(contentObj);
+                JSONObject body = new JSONObject();
+                body.put("contents", contents);
+                JSONObject generation = new JSONObject();
+                generation.put("temperature", 0.2);
+                generation.put("maxOutputTokens", 1800);
+                body.put("generationConfig", generation);
+
+                URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(60000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                conn.setRequestProperty("x-goog-api-key", key);
+                byte[] payload = body.toString().getBytes("UTF-8");
+                try (OutputStream os = conn.getOutputStream()) { os.write(payload); }
+
+                int code = conn.getResponseCode();
+                InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder response = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, "UTF-8"))) {
+                    String line;
+                    while ((line = br.readLine()) != null) response.append(line);
+                }
+                if (code < 200 || code >= 300) {
+                    JSONObject err = new JSONObject(response.toString());
+                    String msg = err.optJSONObject("error") != null
+                        ? err.optJSONObject("error").optString("message", "Permintaan Gemini gagal.")
+                        : "Permintaan Gemini gagal (HTTP " + code + ").";
+                    throw new Exception(msg);
+                }
+                JSONObject rootJson = new JSONObject(response.toString());
+                JSONArray candidates = rootJson.optJSONArray("candidates");
+                if (candidates == null || candidates.length() == 0) throw new Exception("Gemini tidak memberikan jawaban. Coba baca ulang halaman.");
+                JSONObject candidate = candidates.getJSONObject(0);
+                JSONObject candidateContent = candidate.optJSONObject("content");
+                JSONArray responseParts = candidateContent == null ? null : candidateContent.optJSONArray("parts");
+                StringBuilder answer = new StringBuilder();
+                if (responseParts != null) {
+                    for (int i=0; i<responseParts.length(); i++) answer.append(responseParts.getJSONObject(i).optString("text", ""));
+                }
+                if (answer.length() == 0) throw new Exception("Jawaban AI kosong. Periksa halaman dan coba lagi.");
+                final String result = answer.toString();
+                runOnUiThread(() -> {
+                    report.setText("HASIL ANALISIS GEMINI\n\n" + result
+                        + "\n\nCatatan: ini usulan untuk dipelajari. Periksa kembali dengan materi sebelum memilih jawaban di situs.");
+                    status.setText("Analisis AI selesai. Jawaban belum dikirim ke situs.");
+                });
+            } catch (Exception e) {
+                final String message = e.getMessage() == null ? "Terjadi kesalahan koneksi." : e.getMessage();
+                runOnUiThread(() -> status.setText("Analisis gagal: " + message));
+            } finally {
+                if (conn != null) conn.disconnect();
+                aiBusy = false;
+            }
+        }).start();
     }
 
     private class BotBridge {
@@ -153,14 +270,20 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void content(String text, String[] controls) {
             runOnUiThread(() -> {
+                lastPageText = text == null ? "" : text;
+                StringBuilder controlText = new StringBuilder();
                 StringBuilder out = new StringBuilder();
-                out.append("HASIL PEMBACAAN HALAMAN\n\n").append(text);
+                out.append("HASIL PEMBACAAN HALAMAN\n\n").append(lastPageText);
                 if (controls != null && controls.length > 0) {
-                    out.append("\n\nKONTROL / NAVIGASI TERDETEKSI\n");
-                    for (int i=0;i<controls.length;i++) out.append("• ").append(controls[i]).append("\n");
+                    out.append("\n\nKONTROL / PILIHAN TERDETEKSI\n");
+                    for (String c : controls) {
+                        controlText.append("• ").append(c).append("\n");
+                        out.append("• ").append(c).append("\n");
+                    }
                 }
+                lastControls = controlText.toString();
                 report.setText(out.toString());
-                status.setText("Analisis halaman selesai. Materi dan pilihan yang terlihat sudah dikumpulkan.");
+                status.setText("Halaman terbaca. Masukkan API key Gemini lalu tekan Analisis Soal dengan AI.");
             });
         }
     }
