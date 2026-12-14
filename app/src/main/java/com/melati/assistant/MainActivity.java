@@ -234,14 +234,29 @@ public class MainActivity extends Activity {
             stopAgent("Agent berhenti setelah batas langkah aman. Periksa progres pelatihan.");
             return;
         }
+        // Cari tombol lanjut pada dokumen utama dan iframe same-origin.
+        // Klik hanya kontrol navigasi yang jelas; jangan pernah klik submit/selesai.
         String js = "(function(){"
-          + "const vis=e=>!!(e&&(e.offsetWidth||e.offsetHeight||e.getClientRects().length));"
-          + "const bad=/kirim|submit|selesai|akhiri|finish|serahkan|hentikan|logout|keluar/i;"
-          + "const good=/berikutnya|selanjutnya|lanjut|next|continue|mulai materi|buka materi/i;"
-          + "const els=[...document.querySelectorAll('button,a,[role=button]')].filter(vis);"
-          + "const b=els.find(e=>{const t=(e.innerText||e.getAttribute('aria-label')||'').trim();return good.test(t)&&!bad.test(t)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true';});"
-          + "if(b){b.click();window.MelatiBot.agentStep(true,'Membuka bagian berikutnya...');}"
-          + "else{window.MelatiBot.agentStep(false,'Tidak ditemukan tombol lanjut yang aman. Agent berhenti agar tidak mengirim jawaban akhir.');}"
+          + "const bad=/kirim|submit|selesai|akhiri|finish|serahkan|hentikan|logout|keluar|jawaban akhir/i;"
+          + "const good=/lanjut\\s+ke\\s+bagian\\s+berikutnya|bagian\\s+berikutnya|berikutnya|selanjutnya|lanjut|next|continue|mulai materi|buka materi/i;"
+          + "const clickable='button,a,[role=button],[role=link],input[type=button],input[type=submit],[tabindex]';"
+          + "const docs=[document];"
+          + "for(const fr of document.querySelectorAll('iframe')){try{if(fr.contentDocument)docs.push(fr.contentDocument);}catch(e){}}"
+          + "const vis=e=>!!(e&&(e.getClientRects().length||e.offsetWidth||e.offsetHeight));"
+          + "let candidates=[];"
+          + "for(const d of docs){"
+          + "const nodes=[...d.querySelectorAll(clickable)];"
+          + "for(const n of nodes){if(!vis(n))continue;const t=(n.innerText||n.value||n.getAttribute('aria-label')||n.getAttribute('title')||'').replace(/\\s+/g,' ').trim();"
+          + "if(!t)continue;let target=n;"
+          + "if(!/^(BUTTON|A|INPUT)$/.test(n.tagName)&&!n.matches('[role=button],[role=link]'))target=n.closest('button,a,[role=button],[role=link]')||n;"
+          + "const label=(target.innerText||target.value||target.getAttribute('aria-label')||t).replace(/\\s+/g,' ').trim();"
+          + "if(good.test(label)&&!bad.test(label))candidates.push({el:target,label:label,disabled:!!target.disabled||target.getAttribute('aria-disabled')==='true'});"
+          + "}"
+          + "}"
+          + "const found=candidates.find(x=>!x.disabled);"
+          + "if(found){found.el.click();window.MelatiBot.agentStep(true,'Tombol '+found.label+' ditemukan. Membuka bagian berikutnya...');}"
+          + "else if(candidates.length){window.MelatiBot.agentStep(false,'Tombol lanjut ditemukan tetapi masih nonaktif. Agent menunggu halaman siap.');}"
+          + "else{window.MelatiBot.agentStep(false,'Tombol lanjut tidak terdeteksi. Tidak ada tombol kirim/selesai yang akan ditekan otomatis.');}"
           + "})();";
         web.evaluateJavascript(js, null);
     }
