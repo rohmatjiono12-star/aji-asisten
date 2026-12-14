@@ -198,7 +198,7 @@ public class MainActivity extends Activity {
                     + "Gunakan hanya materi dan soal yang tampak pada halaman berikut. "
                     + "Identifikasi pertanyaan yang ada, pilihan jawaban A/B/C/D jika tersedia, "
                     + "pilih jawaban paling tepat berdasarkan materi, dan jelaskan alasan singkat. "
-                    + "WAJIB tulis satu baris persis dengan format JAWABAN_DIPILIH: diikuti teks opsi jawaban secara utuh, sama persis seperti yang tampil di halaman. "
+                    + "Untuk SETIAP soal yang terlihat, WAJIB tulis satu baris dengan format JAWABAN_SOAL_1: teks opsi persis, JAWABAN_SOAL_2: teks opsi persis, dan seterusnya sesuai nomor soal. Satu baris untuk tiap soal. Jika pilihan tidak terbaca, tulis JAWABAN_SOAL_n: TIDAK_DITEMUKAN. "
                     + "Jika teks soal atau pilihan tidak lengkap, nyatakan bagian yang kurang dan jangan menebak. "
                     + "Jangan mengarang isi modul. Jangan mengirim atau mengklik jawaban pada situs. "
                     + "Susun hasil: RINGKASAN MATERI, SOAL TERDETEKSI, USULAN JAWABAN, ALASAN, "
@@ -276,33 +276,42 @@ public class MainActivity extends Activity {
     private String extractSuggestedAnswer(String result) {
         if (result == null) return "";
         java.util.regex.Matcher m = java.util.regex.Pattern
-            .compile("(?im)^\\s*JAWABAN_DIPILIH\\s*:\\s*(.+?)\\s*$")
+            .compile("(?im)^\\s*(?:JAWABAN_SOAL_\\d+|SOAL\\s*\\d+\\s*[-:]?\\s*JAWABAN_DIPILIH)\\s*:\\s*(.+?)\\s*$")
             .matcher(result);
-        return m.find() ? m.group(1).replaceAll("^[*\\s]+|[*\\s]+$", "").trim() : "";
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            if (out.length() > 0) out.append("\n");
+            out.append(m.group().trim());
+        }
+        return out.toString();
     }
 
     private void chooseSuggestedAnswer() {
-        final String answer = lastSuggestedAnswer == null ? "" : lastSuggestedAnswer.trim();
-        if (answer.isEmpty()) {
-            status.setText("Belum ada jawaban pilihan dari AI. Analisis ulang halaman terlebih dahulu.");
+        final String answers = lastSuggestedAnswer == null ? "" : lastSuggestedAnswer.trim();
+        if (answers.isEmpty()) {
+            status.setText("Belum ada daftar jawaban per soal. Tekan Baca Halaman lalu Analisis Soal dengan AI.");
             return;
         }
         String js = "(function(){"
-            + "const wanted=" + JSONObject.quote(answer) + ";"
+            + "const raw=" + JSONObject.quote(answers) + ";"
             + "const norm=s=>(s||'').replace(/\\s+/g,' ').replace(/[.。]+$/,'').trim().toLowerCase();"
-            + "const vis=e=>!!(e&&(e.offsetWidth||e.offsetHeight||e.getClientRects().length));"
-            + "const radios=[...document.querySelectorAll('input[type=radio],[role=radio]')].filter(vis);"
-            + "let target=null;"
-            + "for(const r of radios){let l=(r.labels&&r.labels.length)?[...r.labels].map(x=>x.innerText).join(' '):'';"
-            + "let p=r.closest('label')||r.parentElement;let t=norm(l||((p&&p.innerText)||r.getAttribute('aria-label')||''));"
-            + "if(t===norm(wanted)||t.includes(norm(wanted))||norm(wanted).includes(t)){target=r;break;}}"
-            + "if(!target){const labels=[...document.querySelectorAll('label,[role=radio]')].filter(vis);"
-            + "const l=labels.find(e=>{let t=norm(e.innerText||e.getAttribute('aria-label'));return t===norm(wanted)||t.includes(norm(wanted))||norm(wanted).includes(t)});"
-            + "if(l)target=l.querySelector('input[type=radio]')||l;}"
-            + "if(target){let label=target.closest('label');if(label)label.click();else target.click();"
-            + "if(target.tagName==='INPUT'){target.dispatchEvent(new Event('input',{bubbles:true}));target.dispatchEvent(new Event('change',{bubbles:true}));}"
-            + "window.MelatiBot.status('Opsi jawaban sudah dipilih. Periksa tanda pilihan pada halaman sebelum melanjutkan.');"
-            + "}else{window.MelatiBot.status('Opsi tidak ditemukan. Pastikan soal dan pilihan terlihat, lalu tekan Baca Halaman dan analisis ulang.');}"
+            + "const visible=e=>!!(e&&(e.getClientRects().length||e.offsetWidth||e.offsetHeight));"
+            + "const rows=raw.split(/\\n+/).map(x=>x.trim()).filter(Boolean);"
+            + "let done=0,miss=[];"
+            + "for(const row of rows){"
+            + "const m=row.match(/(?:JAWABAN_SOAL_(\\d+)|SOAL\\s*(\\d+)\\s*[-:]?\\s*JAWABAN_DIPILIH)\\s*:\\s*(.*)$/i);"
+            + "if(!m)continue;const num=Number(m[1]||m[2]);const wanted=norm(m[3]);"
+            + "if(!wanted||wanted==='tidak_ditemukan'){miss.push(num);continue;}"
+            + "const groups=[...document.querySelectorAll('fieldset,[role=group],.question-card,.quiz-question')].filter(visible);"
+            + "let scope=groups.find(g=>new RegExp('soal\\\\s*'+num+'\\\\b','i').test(norm(g.innerText)));"
+            + "if(!scope&&groups.length>=num)scope=groups[num-1];"
+            + "if(!scope)scope=document.querySelector('main')||document.body;"
+            + "const labels=[...scope.querySelectorAll('label,[role=radio],[role=checkbox]')].filter(visible);"
+            + "let label=labels.find(e=>norm(e.innerText||e.getAttribute('aria-label'))===wanted);"
+            + "if(!label)label=labels.find(e=>{const t=norm(e.innerText||e.getAttribute('aria-label'));return t&&(t.includes(wanted)||wanted.includes(t));});"
+            + "if(label){const input=label.querySelector('input[type=radio],input[type=checkbox]');if(input&&!input.checked){label.click();input.dispatchEvent(new Event('change',{bubbles:true}));}else if(!input){label.click();}done++;}else{miss.push(num);}"
+            + "}"
+            + "window.MelatiBot.status('Pilihan otomatis: '+done+' soal dipilih. '+(miss.length?'Belum ditemukan: soal '+miss.join(', ')+'. ':'')+'Periksa semua tanda pilihan sebelum mengirim jawaban.');"
             + "})();";
         web.evaluateJavascript(js, null);
     }
