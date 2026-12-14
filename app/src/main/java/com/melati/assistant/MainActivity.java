@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     private volatile boolean aiBusy = false;
     private String lastSuggestedAnswer = "";
     private boolean agentMode = false;
+    private boolean autoStartAttempted = false;
     private int agentPages = 0;
     private static final int MAX_AGENT_STEPS = 30;
 
@@ -113,6 +114,17 @@ public class MainActivity extends Activity {
                 status.setText("Halaman terbuka. Membaca materi dan soal yang terlihat...");
                 view.postDelayed(() -> {
                     scanPage();
+                    if (!autoStartAttempted) {
+                        autoStartAttempted = true;
+                        String savedKey = loadApiKey();
+                        if (!savedKey.isEmpty()) {
+                            apiKeyField.setText(savedKey);
+                            status.setText("API key aman ditemukan. Agent dimulai otomatis...");
+                            startAgent();
+                        } else {
+                            status.setText("Siap. Masukkan API key Gemini satu kali, lalu Jalankan Agent. Pada pembukaan berikutnya agent akan mulai otomatis.");
+                        }
+                    }
                     if (agentMode) view.postDelayed(() -> { if (agentMode && !aiBusy) analyzeWithGemini(); }, 1700);
                 }, 1300);
             }
@@ -328,7 +340,6 @@ public class MainActivity extends Activity {
                 JSONObject body = new JSONObject();
                 body.put("contents", contents);
                 JSONObject generation = new JSONObject();
-                generation.put("temperature", 0.2);
                 generation.put("maxOutputTokens", 1800);
                 body.put("generationConfig", generation);
 
@@ -393,7 +404,7 @@ public class MainActivity extends Activity {
     private String extractSuggestedAnswer(String result) {
         if (result == null) return "";
         java.util.regex.Matcher m = java.util.regex.Pattern
-            .compile("(?im)^\\s*(?:JAWABAN_SOAL_\\d+|SOAL\\s*\\d+\\s*[-:]?\\s*JAWABAN_DIPILIH)\\s*:\\s*(.+?)\\s*$")
+            .compile("(?im)^\\s*[*•-]?\\s*(?:\\*\\*)?(?:JAWABAN_SOAL_\\d+|SOAL\\s*\\d+\\s*[-:]?\\s*JAWABAN_DIPILIH)(?:\\*\\*)?\\s*:\\s*(.+?)\\s*$")
             .matcher(result);
         StringBuilder out = new StringBuilder();
         while (m.find()) {
@@ -416,14 +427,14 @@ public class MainActivity extends Activity {
             + "const rows=raw.split(/\\n+/).map(x=>x.trim()).filter(Boolean);"
             + "let done=0,miss=[];"
             + "for(const row of rows){"
-            + "const m=row.match(/(?:JAWABAN_SOAL_(\\d+)|SOAL\\s*(\\d+)\\s*[-:]?\\s*JAWABAN_DIPILIH)\\s*:\\s*(.*)$/i);"
+            + "const m=row.match(/^[*•-]?\\s*(?:\\*\\*)?(?:JAWABAN_SOAL_(\\d+)|SOAL\\s*(\\d+)\\s*[-:]?\\s*JAWABAN_DIPILIH)(?:\\*\\*)?\\s*:\\s*(.*)$/i);"
             + "if(!m)continue;const num=Number(m[1]||m[2]);const wanted=norm(m[3]);"
             + "if(!wanted||wanted==='tidak_ditemukan'){miss.push(num);continue;}"
             + "const groups=[...document.querySelectorAll('fieldset,[role=group],.question-card,.quiz-question')].filter(visible);"
             + "let scope=groups.find(g=>new RegExp('soal\\\\s*'+num+'\\\\b','i').test(norm(g.innerText)));"
             + "if(!scope&&groups.length>=num)scope=groups[num-1];"
             + "if(!scope)scope=document.querySelector('main')||document.body;"
-            + "const labels=[...scope.querySelectorAll('label,[role=radio],[role=checkbox]')].filter(visible);"
+            + "const labels=[...scope.querySelectorAll('label,[role=radio],[role=checkbox],[role=option],button')].filter(visible);"
             + "let label=labels.find(e=>norm(e.innerText||e.getAttribute('aria-label'))===wanted);"
             + "if(!label)label=labels.find(e=>{const t=norm(e.innerText||e.getAttribute('aria-label'));return t&&(t.includes(wanted)||wanted.includes(t));});"
             + "if(label){const input=label.querySelector('input[type=radio],input[type=checkbox]');if(input&&!input.checked){label.click();input.dispatchEvent(new Event('change',{bubbles:true}));}else if(!input){label.click();}done++;}else{miss.push(num);}"
