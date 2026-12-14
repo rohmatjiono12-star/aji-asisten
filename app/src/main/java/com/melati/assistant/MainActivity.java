@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
     private String lastPageText = "";
     private String lastControls = "";
     private volatile boolean aiBusy = false;
+    private String lastSuggestedAnswer = "";
 
     private final String siteUrl = "https://melati-learninghubs.lovable.app";
 
@@ -73,6 +74,10 @@ public class MainActivity extends Activity {
         root.addView(apiKeyField);
 
         Button askAi = makeButton("Analisis Soal dengan AI");
+        Button chooseAi = makeButton("Pilih Jawaban yang Disarankan");
+        chooseAi.setTextColor(Color.WHITE);
+        chooseAi.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(35,115,150)));
+        root.addView(chooseAi, new LinearLayout.LayoutParams(-1,-2));
         askAi.setTextColor(Color.WHITE);
         askAi.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(16,105,87)));
         root.addView(askAi, new LinearLayout.LayoutParams(-1,-2));
@@ -112,6 +117,7 @@ public class MainActivity extends Activity {
         start.setOnClickListener(v -> runBot());
         scan.setOnClickListener(v -> scanPage());
         askAi.setOnClickListener(v -> analyzeWithGemini());
+        chooseAi.setOnClickListener(v -> chooseSuggestedAnswer());
         web.loadUrl(siteUrl);
     }
 
@@ -192,6 +198,7 @@ public class MainActivity extends Activity {
                     + "Gunakan hanya materi dan soal yang tampak pada halaman berikut. "
                     + "Identifikasi pertanyaan yang ada, pilihan jawaban A/B/C/D jika tersedia, "
                     + "pilih jawaban paling tepat berdasarkan materi, dan jelaskan alasan singkat. "
+                    + "WAJIB tulis satu baris persis dengan format JAWABAN_DIPILIH: diikuti teks opsi jawaban secara utuh, sama persis seperti yang tampil di halaman. "
                     + "Jika teks soal atau pilihan tidak lengkap, nyatakan bagian yang kurang dan jangan menebak. "
                     + "Jangan mengarang isi modul. Jangan mengirim atau mengklik jawaban pada situs. "
                     + "Susun hasil: RINGKASAN MATERI, SOAL TERDETEKSI, USULAN JAWABAN, ALASAN, "
@@ -250,6 +257,7 @@ public class MainActivity extends Activity {
                 if (answer.length() == 0) throw new Exception("Jawaban AI kosong. Periksa halaman dan coba lagi.");
                 final String result = answer.toString();
                 runOnUiThread(() -> {
+                    lastSuggestedAnswer = extractSuggestedAnswer(result);
                     report.setText("HASIL ANALISIS GEMINI\n\n" + result
                         + "\n\nCatatan: ini usulan untuk dipelajari. Periksa kembali dengan materi sebelum memilih jawaban di situs.");
                     status.setText("Analisis AI selesai. Jawaban belum dikirim ke situs.");
@@ -262,6 +270,41 @@ public class MainActivity extends Activity {
                 aiBusy = false;
             }
         }).start();
+    }
+
+
+    private String extractSuggestedAnswer(String result) {
+        if (result == null) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("(?im)^\\s*JAWABAN_DIPILIH\\s*:\\s*(.+?)\\s*$")
+            .matcher(result);
+        return m.find() ? m.group(1).replaceAll("^[*\\s]+|[*\\s]+$", "").trim() : "";
+    }
+
+    private void chooseSuggestedAnswer() {
+        final String answer = lastSuggestedAnswer == null ? "" : lastSuggestedAnswer.trim();
+        if (answer.isEmpty()) {
+            status.setText("Belum ada jawaban pilihan dari AI. Analisis ulang halaman terlebih dahulu.");
+            return;
+        }
+        String js = "(function(){"
+            + "const wanted=" + JSONObject.quote(answer) + ";"
+            + "const norm=s=>(s||'').replace(/\\s+/g,' ').replace(/[.。]+$/,'').trim().toLowerCase();"
+            + "const vis=e=>!!(e&&(e.offsetWidth||e.offsetHeight||e.getClientRects().length));"
+            + "const radios=[...document.querySelectorAll('input[type=radio],[role=radio]')].filter(vis);"
+            + "let target=null;"
+            + "for(const r of radios){let l=(r.labels&&r.labels.length)?[...r.labels].map(x=>x.innerText).join(' '):'';"
+            + "let p=r.closest('label')||r.parentElement;let t=norm(l||((p&&p.innerText)||r.getAttribute('aria-label')||''));"
+            + "if(t===norm(wanted)||t.includes(norm(wanted))||norm(wanted).includes(t)){target=r;break;}}"
+            + "if(!target){const labels=[...document.querySelectorAll('label,[role=radio]')].filter(vis);"
+            + "const l=labels.find(e=>{let t=norm(e.innerText||e.getAttribute('aria-label'));return t===norm(wanted)||t.includes(norm(wanted))||norm(wanted).includes(t)});"
+            + "if(l)target=l.querySelector('input[type=radio]')||l;}"
+            + "if(target){let label=target.closest('label');if(label)label.click();else target.click();"
+            + "if(target.tagName==='INPUT'){target.dispatchEvent(new Event('input',{bubbles:true}));target.dispatchEvent(new Event('change',{bubbles:true}));}"
+            + "window.MelatiBot.status('Opsi jawaban sudah dipilih. Periksa tanda pilihan pada halaman sebelum melanjutkan.');"
+            + "}else{window.MelatiBot.status('Opsi tidak ditemukan. Pastikan soal dan pilihan terlihat, lalu tekan Baca Halaman dan analisis ulang.');}"
+            + "})();";
+        web.evaluateJavascript(js, null);
     }
 
     private class BotBridge {
