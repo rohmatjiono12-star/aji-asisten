@@ -296,11 +296,15 @@ public class MainActivity extends Activity {
     private void scanPage() {
         if (web == null) return;
         String js = "(function(){"
-          + "const vis=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);"
-          + "let main=document.querySelector('main')||document.querySelector('[role=main]')||document.body;"
-          + "let txt=(main.innerText||'').replace(/\\n{3,}/g,'\\n\\n').trim();"
-          + "let controls=[...main.querySelectorAll('button,a,[role=button],input[type=radio],input[type=checkbox],label')].filter(vis).map(e=>(e.innerText||e.getAttribute('aria-label')||e.value||e.type||'Kontrol').trim()).filter(Boolean);"
-          + "window.MelatiBot.content(txt.slice(0,18000),controls.slice(0,120));"
+          + "const vis=e=>!!(e&&(e.getClientRects().length||e.offsetWidth||e.offsetHeight));"
+          + "const roots=[];const addRoot=r=>{if(!r||roots.includes(r))return;roots.push(r);for(const el of r.querySelectorAll('*')){if(el.shadowRoot)addRoot(el.shadowRoot);}};"
+          + "addRoot(document);for(const fr of document.querySelectorAll('iframe')){try{if(fr.contentDocument)addRoot(fr.contentDocument);}catch(e){}}"
+          + "let chunks=[],controls=[];for(const r of roots){let main=r.querySelector('main')||r.querySelector('[role=main]')||r.body||r;"
+          + "let t=(main.innerText||'').replace(/\\n{3,}/g,'\\n\\n').trim();if(t)chunks.push(t);"
+          + "for(const e of main.querySelectorAll('button,a,[role=button],[role=radio],[role=option],input[type=radio],input[type=checkbox],label')){if(!vis(e))continue;"
+          + "let s=(e.innerText||e.getAttribute('aria-label')||e.value||e.getAttribute('title')||'').replace(/\\s+/g,' ').trim();if(s&&!controls.includes(s))controls.push(s);}}"
+          + "let txt=[...new Set(chunks)].join('\\n\\n').slice(0,18000);"
+          + "window.MelatiBot.content(txt,controls.slice(0,160));"
           + "})();";
         web.evaluateJavascript(js, null);
     }
@@ -331,7 +335,7 @@ public class MainActivity extends Activity {
                     + "pilih jawaban paling tepat berdasarkan materi, dan jelaskan alasan singkat. "
                     + "Untuk SETIAP soal yang terlihat, WAJIB tulis satu baris dengan format JAWABAN_SOAL_1: teks opsi persis, JAWABAN_SOAL_2: teks opsi persis, dan seterusnya sesuai nomor soal. Satu baris untuk tiap soal. Jika pilihan tidak terbaca, tulis JAWABAN_SOAL_n: TIDAK_DITEMUKAN. "
                     + "Jika teks soal atau pilihan tidak lengkap, nyatakan bagian yang kurang dan jangan menebak. "
-                    + "Jangan mengarang isi modul. Jangan mengirim atau mengklik jawaban pada situs. "
+                    + "Jangan mengarang isi modul. Pilih hanya opsi yang benar-benar tampak pada halaman. "
                     + "Susun hasil: RINGKASAN MATERI, SOAL TERDETEKSI, USULAN JAWABAN, ALASAN, "
                     + "dan BAGIAN YANG PERLU DIPERIKSA. Bahasa Indonesia.\n\nTEKS HALAMAN:\n"
                     + page + "\n\nLABEL KONTROL/PILIHAN YANG TERDETEKSI:\n" + controls;
