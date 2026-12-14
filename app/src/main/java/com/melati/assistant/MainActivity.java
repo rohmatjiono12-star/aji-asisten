@@ -32,6 +32,9 @@ public class MainActivity extends Activity {
     private String lastControls = "";
     private volatile boolean aiBusy = false;
     private String lastSuggestedAnswer = "";
+    private boolean agentMode = false;
+    private int agentPages = 0;
+    private static final int MAX_AGENT_STEPS = 30;
 
     private final String siteUrl = "https://melati-learninghubs.lovable.app";
 
@@ -52,10 +55,12 @@ public class MainActivity extends Activity {
         toolbar = new LinearLayout(this);
         toolbar.setPadding(6,4,6,4);
         Button open = makeButton("Buka Situs");
-        Button start = makeButton("Jalankan Bot");
+        Button start = makeButton("Jalankan Agent");
+        Button stop = makeButton("Hentikan Agent");
         Button scan = makeButton("Baca Halaman");
         toolbar.addView(open, new LinearLayout.LayoutParams(0,-2,1));
         toolbar.addView(start, new LinearLayout.LayoutParams(0,-2,1));
+        toolbar.addView(stop, new LinearLayout.LayoutParams(0,-2,1));
         toolbar.addView(scan, new LinearLayout.LayoutParams(0,-2,1));
         root.addView(toolbar);
 
@@ -114,7 +119,8 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         open.setOnClickListener(v -> web.loadUrl(siteUrl));
-        start.setOnClickListener(v -> runBot());
+        start.setOnClickListener(v -> startAgent());
+        stop.setOnClickListener(v -> stopAgent("Agent dihentikan oleh pengguna."));
         scan.setOnClickListener(v -> scanPage());
         askAi.setOnClickListener(v -> analyzeWithGemini());
         chooseAi.setOnClickListener(v -> chooseSuggestedAnswer());
@@ -131,6 +137,54 @@ public class MainActivity extends Activity {
         b.setTextSize(12);
         b.setAllCaps(false);
         return b;
+    }
+
+    private void startAgent() {
+        if (apiKeyField.getText().toString().trim().isEmpty()) {
+            status.setText("Masukkan API key Gemini terlebih dahulu. Kunci hanya digunakan dari perangkat ini.");
+            return;
+        }
+        agentMode = true;
+        agentPages = 0;
+        status.setText("Agent aktif. Membaca halaman dan memproses soal yang terlihat...");
+        scanPage();
+        web.postDelayed(() -> {
+            if (agentMode) analyzeWithGemini();
+        }, 1200);
+    }
+
+    private void stopAgent(String message) {
+        agentMode = false;
+        status.setText(message);
+    }
+
+    private void advanceAgent() {
+        if (!agentMode) return;
+        if (agentPages++ >= MAX_AGENT_STEPS) {
+            stopAgent("Agent berhenti setelah batas langkah aman. Periksa progres pelatihan.");
+            return;
+        }
+        String js = "(function(){"
+          + "const vis=e=>!!(e&&(e.offsetWidth||e.offsetHeight||e.getClientRects().length));"
+          + "const bad=/kirim|submit|selesai|akhiri|finish|serahkan|hentikan|logout|keluar/i;"
+          + "const good=/berikutnya|selanjutnya|lanjut|next|continue|mulai materi|buka materi/i;"
+          + "const els=[...document.querySelectorAll('button,a,[role=button]')].filter(vis);"
+          + "const b=els.find(e=>{const t=(e.innerText||e.getAttribute('aria-label')||'').trim();return good.test(t)&&!bad.test(t)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true';});"
+          + "if(b){b.click();window.MelatiBot.agentStep(true,'Membuka bagian berikutnya...');}"
+          + "else{window.MelatiBot.agentStep(false,'Tidak ditemukan tombol lanjut yang aman. Agent berhenti agar tidak mengirim jawaban akhir.');}"
+          + "})();";
+        web.evaluateJavascript(js, null);
+    }
+
+    private void continueAgentAfterNavigation() {
+        if (!agentMode) return;
+        web.postDelayed(() -> {
+            if (!agentMode) return;
+            scanPage();
+            web.postDelayed(() -> {
+                if (agentMode) analyzeWithGemini();
+            }, 900);
+        }, 1400);
     }
 
     private void runBot() {
@@ -260,11 +314,15 @@ public class MainActivity extends Activity {
                     lastSuggestedAnswer = extractSuggestedAnswer(result);
                     report.setText("HASIL ANALISIS GEMINI\n\n" + result
                         + "\n\nCatatan: ini usulan untuk dipelajari. Periksa kembali dengan materi sebelum memilih jawaban di situs.");
-                    status.setText("Analisis AI selesai. Jawaban belum dikirim ke situs.");
+                    status.setText("Analisis AI selesai. Memilih jawaban yang disarankan...");
+                    if (agentMode) {
+                        chooseSuggestedAnswer();
+                        web.postDelayed(() -> { if (agentMode) advanceAgent(); }, 1700);
+                    }
                 });
             } catch (Exception e) {
                 final String message = e.getMessage() == null ? "Terjadi kesalahan koneksi." : e.getMessage();
-                runOnUiThread(() -> status.setText("Analisis gagal: " + message));
+                runOnUiThread(() -> { status.setText("Analisis gagal: " + message); if (agentMode) stopAgent("Agent berhenti karena analisis gagal: " + message); });
             } finally {
                 if (conn != null) conn.disconnect();
                 aiBusy = false;
@@ -319,6 +377,9 @@ public class MainActivity extends Activity {
     private class BotBridge {
         @JavascriptInterface public void status(String s) {
             runOnUiThread(() -> status.setText(s));
+        }
+        @JavascriptInterface public void agentStep(boolean moved, String message) {
+            runOnUiThread(() -> { if (!moved) stopAgent(message); else { status.setText(message); continueAgentAfterNavigation(); } });
         }
         @JavascriptInterface public void content(String text, String[] controls) {
             runOnUiThread(() -> {
