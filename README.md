@@ -8,7 +8,7 @@ Proyek Android awal untuk membantu membuka Melati Learning Hub dan mencatat prog
 - Tombol kembali mengikuti riwayat halaman WebView.
 
 ## Build APK
-Build otomatis dijalankan melalui GitHub Actions. Buka tab **Actions**, pilih workflow **Build Android APK**, lalu unduh artifact **Melati-AI-Assistant-debug-apk** jika proses berhasil.
+Build otomatis dijalankan melalui GitHub Actions setiap ada perubahan di branch main. Buka tab Actions, pilih workflow Build Android APK, lalu unduh artifact Melati-AI-Assistant-debug-apk setelah proses berhasil.
 
 ## Batasan
 Versi ini belum memiliki AI untuk membaca materi atau mengisi jawaban otomatis. Checklist harus dicentang manual setelah modul benar-benar selesai. Jangan memasukkan API key rahasia ke source code atau APK.
