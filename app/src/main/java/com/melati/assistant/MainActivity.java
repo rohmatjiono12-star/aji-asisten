@@ -42,7 +42,8 @@ public class MainActivity extends Activity {
     private boolean agentMode = false;
     private boolean autoStartAttempted = false;
     private int agentPages = 0;
-    private static final int MAX_AGENT_STEPS = 30;
+    private boolean seekingNextTask = false;
+    private static final int MAX_AGENT_STEPS = 500;
 
     private final String siteUrl = "https://melati-learninghubs.lovable.app";
 
@@ -216,6 +217,7 @@ public class MainActivity extends Activity {
         saveApiKey(apiKeyField.getText().toString().trim());
         agentMode = true;
         agentPages = 0;
+        seekingNextTask = false;
         status.setText("Agent aktif. Memeriksa daftar tugas yang belum dikerjakan...");
         selectPendingTask();
     }
@@ -266,10 +268,17 @@ public class MainActivity extends Activity {
           + "if(good.test(label)&&!bad.test(label)&&!n.disabled&&n.getAttribute('aria-disabled')!=='true'){found={el:n,label};break;}}if(found)break;}"
           + "if(found){found.el.click();window.MelatiBot.agentStep(true,'Berhasil mengeklik: '+found.label+'. Memuat bagian berikutnya...');return;}"
           + "if(attempts<8){setTimeout(seek,700);return;}"
-          + "window.MelatiBot.pendingTask(false,'Bagian ini selesai. Mencari tugas berikutnya yang belum dikerjakan...');}"
+          + "window.MelatiBot.nextTask();}"
           + "seek();})();";
         web.evaluateJavascript(js, null);
     }
+    private void findNextTask() {
+        if (!agentMode) return;
+        seekingNextTask = true;
+        status.setText("Mencari tugas berikutnya yang belum dikerjakan...");
+        selectPendingTask();
+    }
+
     private void continueAgentAfterNavigation() {
         if (!agentMode) return;
         web.postDelayed(() -> {
@@ -476,12 +485,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void agentStep(boolean moved, String message) {
             runOnUiThread(() -> { if (!moved) stopAgent(message); else { status.setText(message); continueAgentAfterNavigation(); } });
         }
+        @JavascriptInterface public void nextTask() {
+            runOnUiThread(() -> findNextTask());
+        }
         @JavascriptInterface public void pendingTask(boolean found, String message) {
             runOnUiThread(() -> {
                 if (!agentMode) return;
                 status.setText(message);
                 if (found) {
+                    seekingNextTask = false;
                     web.postDelayed(() -> { if (agentMode) continueAgentAfterNavigation(); }, 1400);
+                } else if (seekingNextTask) {
+                    stopAgent("Tidak ditemukan lagi tugas berstatus belum dikerjakan. Agen berhenti; periksa daftar tugas untuk memastikan semuanya selesai.");
                 } else {
                     web.postDelayed(() -> {
                         if (!agentMode) return;
