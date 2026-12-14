@@ -231,36 +231,27 @@ public class MainActivity extends Activity {
     private void advanceAgent() {
         if (!agentMode) return;
         if (agentPages++ >= MAX_AGENT_STEPS) {
-            stopAgent("Agent berhenti setelah batas langkah aman. Periksa progres pelatihan.");
+            stopAgent("Agent mencapai batas 30 langkah. Periksa progres sebelum melanjutkan.");
             return;
         }
-        // Cari tombol lanjut pada dokumen utama dan iframe same-origin.
-        // Klik hanya kontrol navigasi yang jelas; jangan pernah klik submit/selesai.
+        // Cari kontrol navigasi di dokumen, iframe same-origin, dan open shadow roots.
+        // Poll sebentar karena aplikasi pelatihan dapat merender tombol secara terlambat.
         String js = "(function(){"
-          + "const bad=/kirim|submit|selesai|akhiri|finish|serahkan|hentikan|logout|keluar|jawaban akhir/i;"
+          + "const bad=/kirim|submit|selesai|akhiri|finish|serahkan|hentikan|logout|keluar|jawaban akhir|konfirmasi akhir/i;"
           + "const good=/lanjut\\s+ke\\s+bagian\\s+berikutnya|bagian\\s+berikutnya|berikutnya|selanjutnya|lanjut|next|continue|mulai materi|buka materi/i;"
-          + "const clickable='button,a,[role=button],[role=link],input[type=button],input[type=submit],[tabindex]';"
-          + "const docs=[document];"
-          + "for(const fr of document.querySelectorAll('iframe')){try{if(fr.contentDocument)docs.push(fr.contentDocument);}catch(e){}}"
-          + "const vis=e=>!!(e&&(e.getClientRects().length||e.offsetWidth||e.offsetHeight));"
-          + "let candidates=[];"
-          + "for(const d of docs){"
-          + "const nodes=[...d.querySelectorAll(clickable)];"
-          + "for(const n of nodes){if(!vis(n))continue;const t=(n.innerText||n.value||n.getAttribute('aria-label')||n.getAttribute('title')||'').replace(/\\s+/g,' ').trim();"
-          + "if(!t)continue;let target=n;"
-          + "if(!/^(BUTTON|A|INPUT)$/.test(n.tagName)&&!n.matches('[role=button],[role=link]'))target=n.closest('button,a,[role=button],[role=link]')||n;"
-          + "const label=(target.innerText||target.value||target.getAttribute('aria-label')||t).replace(/\\s+/g,' ').trim();"
-          + "if(good.test(label)&&!bad.test(label))candidates.push({el:target,label:label,disabled:!!target.disabled||target.getAttribute('aria-disabled')==='true'});"
-          + "}"
-          + "}"
-          + "const found=candidates.find(x=>!x.disabled);"
-          + "if(found){found.el.click();window.MelatiBot.agentStep(true,'Tombol '+found.label+' ditemukan. Membuka bagian berikutnya...');}"
-          + "else if(candidates.length){window.MelatiBot.agentStep(false,'Tombol lanjut ditemukan tetapi masih nonaktif. Agent menunggu halaman siap.');}"
-          + "else{window.MelatiBot.agentStep(false,'Tombol lanjut tidak terdeteksi. Tidak ada tombol kirim/selesai yang akan ditekan otomatis.');}"
-          + "})();";
+          + "const visible=e=>!!(e&&(e.getClientRects().length||e.offsetWidth||e.offsetHeight));"
+          + "const roots=[];const addRoot=r=>{if(!r||roots.includes(r))return;roots.push(r);for(const el of r.querySelectorAll('*')){if(el.shadowRoot)addRoot(el.shadowRoot);}};"
+          + "addRoot(document);for(const fr of document.querySelectorAll('iframe')){try{if(fr.contentDocument)addRoot(fr.contentDocument);}catch(e){}}"
+          + "let attempts=0;function seek(){attempts++;let found=null;"
+          + "for(const root of roots){const nodes=[...root.querySelectorAll('button,a,[role=button],[role=link],input[type=button],[tabindex]')];"
+          + "for(const n of nodes){if(!visible(n))continue;const label=(n.innerText||n.value||n.getAttribute('aria-label')||n.getAttribute('title')||'').replace(/\\s+/g,' ').trim();"
+          + "if(good.test(label)&&!bad.test(label)&&!n.disabled&&n.getAttribute('aria-disabled')!=='true'){found={el:n,label};break;}}if(found)break;}"
+          + "if(found){found.el.click();window.MelatiBot.agentStep(true,'Berhasil mengeklik: '+found.label+'. Memuat bagian berikutnya...');return;}"
+          + "if(attempts<8){setTimeout(seek,700);return;}"
+          + "window.MelatiBot.agentStep(false,'Tombol lanjut tidak ditemukan setelah menunggu halaman siap. Agent dijeda agar tidak salah mengeklik.');}"
+          + "seek();})();";
         web.evaluateJavascript(js, null);
     }
-
     private void continueAgentAfterNavigation() {
         if (!agentMode) return;
         web.postDelayed(() -> {
