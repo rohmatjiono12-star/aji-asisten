@@ -391,10 +391,7 @@ public class MainActivity extends Activity {
                     report.setText("HASIL ANALISIS GEMINI\n\n" + result
                         + "\n\nCatatan: ini usulan untuk dipelajari. Periksa kembali dengan materi sebelum memilih jawaban di situs.");
                     status.setText("Analisis AI selesai. Memilih jawaban yang disarankan...");
-                    if (agentMode) {
-                        chooseSuggestedAnswer();
-                        web.postDelayed(() -> { if (agentMode) advanceAgent(); }, 1700);
-                    }
+                    if (agentMode) chooseSuggestedAnswer();
                 });
             } catch (Exception e) {
                 final String message = e.getMessage() == null ? "Terjadi kesalahan koneksi." : e.getMessage();
@@ -445,7 +442,7 @@ public class MainActivity extends Activity {
             + "if(!label)label=labels.find(e=>{const t=norm(e.innerText||e.getAttribute('aria-label'));return t&&(t.includes(wanted)||wanted.includes(t));});"
             + "if(label){const input=label.querySelector('input[type=radio],input[type=checkbox]');if(input&&!input.checked){label.click();input.dispatchEvent(new Event('change',{bubbles:true}));}else if(!input){label.click();}done++;}else{miss.push(num);}"
             + "}"
-            + "window.MelatiBot.status('Pilihan otomatis: '+done+' soal dipilih. '+(miss.length?'Belum ditemukan: soal '+miss.join(', ')+'. ':'')+'Periksa semua tanda pilihan sebelum mengirim jawaban.');"
+            + "window.MelatiBot.agentChoices(done,miss.join(','));"
             + "})();";
         web.evaluateJavascript(js, null);
     }
@@ -456,6 +453,19 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void agentStep(boolean moved, String message) {
             runOnUiThread(() -> { if (!moved) stopAgent(message); else { status.setText(message); continueAgentAfterNavigation(); } });
+        }
+        @JavascriptInterface public void agentChoices(int selected, String missing) {
+            runOnUiThread(() -> {
+                if (!agentMode) return;
+                if (selected <= 0 || (missing != null && !missing.trim().isEmpty())) {
+                    stopAgent("Agent dijeda: " + selected + " jawaban dipilih. Soal yang belum cocok: " +
+                        (missing == null || missing.isEmpty() ? "tidak terbaca" : missing) +
+                        ". Periksa halaman agar tidak salah mengisi.");
+                } else {
+                    status.setText("Berhasil memilih " + selected + " jawaban. Mencari tombol lanjut...");
+                    web.postDelayed(() -> { if (agentMode) advanceAgent(); }, 1200);
+                }
+            });
         }
         @JavascriptInterface public void content(String text, String[] controls) {
             runOnUiThread(() -> {
