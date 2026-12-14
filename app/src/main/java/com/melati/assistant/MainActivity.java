@@ -216,11 +216,29 @@ public class MainActivity extends Activity {
         saveApiKey(apiKeyField.getText().toString().trim());
         agentMode = true;
         agentPages = 0;
-        status.setText("Agent aktif. Membaca halaman dan memproses soal yang terlihat...");
-        scanPage();
-        web.postDelayed(() -> {
-            if (agentMode) analyzeWithGemini();
-        }, 1200);
+        status.setText("Agent aktif. Memeriksa daftar tugas yang belum dikerjakan...");
+        selectPendingTask();
+    }
+
+    // Memilih hanya kartu tugas yang secara eksplisit berstatus belum dikerjakan.
+    private void selectPendingTask() {
+        if (!agentMode) return;
+        String js = "(function(){"
+          + "const vis=e=>!!(e&&(e.getClientRects().length||e.offsetWidth||e.offsetHeight));"
+          + "const norm=s=>(s||'').replace(/\\s+/g,' ').trim().toLowerCase();"
+          + "const done=/selesai|completed|sudah dikerjakan|telah dikerjakan|lulus|100%/;"
+          + "const pending=/belum dikerjakan|belum dimulai|belum selesai|not started|not completed|0%/;"
+          + "const actions=[...document.querySelectorAll('button,a,[role=button],[role=link]')].filter(vis);"
+          + "let candidates=[];"
+          + "for(const a of actions){const label=norm(a.innerText||a.getAttribute('aria-label')||a.title);"
+          + "if(!/mulai|kerjakan|buka|lihat|lanjutkan|start|open|continue/.test(label))continue;"
+          + "let p=a;for(let i=0;i<5&&p;i++,p=p.parentElement){const t=norm(p.innerText);"
+          + "if(t.length>25&&t.length<2500&&pending.test(t)&&!done.test(t)){candidates.push({a,t});break;}}}"
+          + "if(candidates.length){candidates.sort((x,y)=>x.t.length-y.t.length);const x=candidates[0];"
+          + "x.a.click();window.MelatiBot.pendingTask(true,'Membuka tugas yang belum dikerjakan.');return;}"
+          + "window.MelatiBot.pendingTask(false,'Tidak ada tugas tertunda yang terdeteksi dengan pasti. Memeriksa halaman saat ini.');"
+          + "})();";
+        web.evaluateJavascript(js, null);
     }
 
     private void stopAgent(String message) {
@@ -248,7 +266,7 @@ public class MainActivity extends Activity {
           + "if(good.test(label)&&!bad.test(label)&&!n.disabled&&n.getAttribute('aria-disabled')!=='true'){found={el:n,label};break;}}if(found)break;}"
           + "if(found){found.el.click();window.MelatiBot.agentStep(true,'Berhasil mengeklik: '+found.label+'. Memuat bagian berikutnya...');return;}"
           + "if(attempts<8){setTimeout(seek,700);return;}"
-          + "window.MelatiBot.agentStep(false,'Tombol lanjut tidak ditemukan setelah menunggu halaman siap. Agent dijeda agar tidak salah mengeklik.');}"
+          + "window.MelatiBot.pendingTask(false,'Bagian ini selesai. Mencari tugas berikutnya yang belum dikerjakan...');}"
           + "seek();})();";
         web.evaluateJavascript(js, null);
     }
@@ -457,6 +475,21 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void agentStep(boolean moved, String message) {
             runOnUiThread(() -> { if (!moved) stopAgent(message); else { status.setText(message); continueAgentAfterNavigation(); } });
+        }
+        @JavascriptInterface public void pendingTask(boolean found, String message) {
+            runOnUiThread(() -> {
+                if (!agentMode) return;
+                status.setText(message);
+                if (found) {
+                    web.postDelayed(() -> { if (agentMode) continueAgentAfterNavigation(); }, 1400);
+                } else {
+                    web.postDelayed(() -> {
+                        if (!agentMode) return;
+                        scanPage();
+                        web.postDelayed(() -> { if (agentMode) analyzeWithGemini(); }, 1000);
+                    }, 500);
+                }
+            });
         }
         @JavascriptInterface public void agentChoices(int selected, String missing) {
             runOnUiThread(() -> {
