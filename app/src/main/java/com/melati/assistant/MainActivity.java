@@ -22,6 +22,13 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+import android.util.Base64;
+import android.content.SharedPreferences;
 
 public class MainActivity extends Activity {
     private LinearLayout root, toolbar;
@@ -74,9 +81,10 @@ public class MainActivity extends Activity {
         apiKeyField = new EditText(this);
         apiKeyField.setSingleLine(true);
         apiKeyField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        apiKeyField.setHint("Tempel API key Gemini di sini (tidak disimpan)");
+        apiKeyField.setHint("API key Gemini (disimpan terenkripsi di perangkat)");
         apiKeyField.setPadding(12,4,12,4);
         root.addView(apiKeyField);
+        apiKeyField.setText(loadApiKey());
 
         Button askAi = makeButton("Analisis Soal dengan AI");
         Button chooseAi = makeButton("Pilih Jawaban yang Disarankan");
@@ -103,7 +111,10 @@ public class MainActivity extends Activity {
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 status.setText("Halaman terbuka. Membaca materi dan soal yang terlihat...");
-                view.postDelayed(() -> scanPage(), 1300);
+                view.postDelayed(() -> {
+                    scanPage();
+                    if (agentMode) view.postDelayed(() -> { if (agentMode && !aiBusy) analyzeWithGemini(); }, 1700);
+                }, 1300);
             }
         });
         root.addView(web, new LinearLayout.LayoutParams(-1,0,1));
@@ -127,6 +138,52 @@ public class MainActivity extends Activity {
         web.loadUrl(siteUrl);
     }
 
+
+    // API key disimpan terenkripsi memakai Android Keystore; tidak ditanam sebagai teks di APK.
+    private SecretKey getOrCreateSecretKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        String alias = "MelatiAssistantApiKey";
+        if (ks.containsAlias(alias)) return ((KeyStore.SecretKeyEntry) ks.getEntry(alias, null)).getSecretKey();
+        KeyGenerator kg = KeyGenerator.getInstance("AES", "AndroidKeyStore");
+        android.security.keystore.KeyGenParameterSpec spec =
+            new android.security.keystore.KeyGenParameterSpec.Builder(alias,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true).build();
+        kg.init(spec);
+        return kg.generateKey();
+    }
+
+    private void saveApiKey(String key) {
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey());
+            byte[] encrypted = cipher.doFinal(key.getBytes("UTF-8"));
+            String value = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" +
+                Base64.encodeToString(encrypted, Base64.NO_WRAP);
+            getSharedPreferences("melati_secure", MODE_PRIVATE).edit().putString("gemini_key", value).apply();
+        } catch (Exception e) {
+            status.setText("Gagal menyimpan API key secara aman: " + e.getMessage());
+        }
+    }
+
+    private String loadApiKey() {
+        try {
+            String value = getSharedPreferences("melati_secure", MODE_PRIVATE).getString("gemini_key", "");
+            if (value.isEmpty()) return "";
+            String[] parts = value.split(":", 2);
+            if (parts.length != 2) return "";
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(),
+                new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
+            return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private int dp(int n) {
         return (int)(n * getResources().getDisplayMetrics().density);
     }
@@ -144,6 +201,7 @@ public class MainActivity extends Activity {
             status.setText("Masukkan API key Gemini terlebih dahulu. Kunci hanya digunakan dari perangkat ini.");
             return;
         }
+        saveApiKey(apiKeyField.getText().toString().trim());
         agentMode = true;
         agentPages = 0;
         status.setText("Agent aktif. Membaca halaman dan memproses soal yang terlihat...");
@@ -231,6 +289,7 @@ public class MainActivity extends Activity {
 
     private void analyzeWithGemini() {
         final String key = apiKeyField.getText().toString().trim();
+        if (!key.isEmpty()) saveApiKey(key);
         if (key.isEmpty()) {
             Toast.makeText(this, "Masukkan API key Gemini pada kolom di atas.", Toast.LENGTH_LONG).show();
             return;
